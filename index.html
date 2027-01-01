@@ -577,20 +577,132 @@
     background: #E8F8F5;
     border: 2px solid #27AE60;
     border-radius: 16px;
-    padding: 14px;
+    padding: 12px 14px;
     margin-top: 10px;
     animation: popIn 0.3s ease;
+    text-align: center;
   }
   @keyframes popIn {
     0% { transform: scale(0.85); opacity: 0; }
     100% { transform: scale(1); opacity: 1; }
   }
+  .unlock-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 6px;
+    flex-wrap: wrap;
+  }
   .unlock-badge {
-    font-size: 1rem;
+    font-size: 0.92rem;
     font-weight: 800;
     color: #27AE60;
-    margin-bottom: 6px;
+    margin-bottom: 0;
+    text-align: left;
   }
+  .unlock-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .sm-act-btn {
+    border: 1.5px solid #B7E4C7;
+    background: #FFFFFF;
+    color: #1E8449;
+    border-radius: 999px;
+    padding: 2px 8px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    line-height: 1.35;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .sm-act-btn:hover {
+    background: #D4EFDF;
+    border-color: #27AE60;
+  }
+  .sm-act-btn.jwb-send {
+    border-color: #AED6F1;
+    color: #1B4F72;
+    background: #EBF5FB;
+    padding: 2px 7px;
+  }
+  .sm-act-btn.jwb-send:hover {
+    background: #D6EAF8;
+    border-color: #2980B9;
+  }
+  .sm-act-btn.editing {
+    background: #27AE60;
+    color: #FFFFFF;
+    border-color: #27AE60;
+  }
+  .sm-edit-form {
+    text-align: left;
+    margin-top: 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .sm-edit-row label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 0.78rem;
+    font-weight: 800;
+    color: #1E8449;
+    margin-bottom: 2px;
+  }
+  .sm-edit-row input {
+    width: 100%;
+    padding: 6px 10px;
+    border: 1.5px solid #A9DFBF;
+    border-radius: 10px;
+    font-size: 0.92rem;
+    font-family: inherit;
+    background: #FFFFFF;
+    color: #2C3E50;
+    box-sizing: border-box;
+  }
+  .sm-edit-row input:focus {
+    outline: none;
+    border-color: #27AE60;
+    box-shadow: 0 0 0 2px rgba(39, 174, 96, 0.18);
+  }
+  .sm-gen-btn {
+    border: 1px solid #8E44AD;
+    background: #F5EEF8;
+    color: #6C3483;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: 0.74rem;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .sm-gen-btn:hover:not(:disabled) {
+    background: #EBDEF0;
+  }
+  .sm-gen-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+  }
+  .sm-edit-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-top: 2px;
+    flex-wrap: wrap;
+  }
+  .sm-save-status {
+    font-size: 0.76rem;
+    font-weight: 700;
+    color: #27AE60;
+  }
+  .sm-save-status.pending { color: #D35400; }
+  .sm-save-status.error { color: #C0392B; }
+  .sm-save-status.default { color: #5D6D7E; }
   .char-badge {
     position: absolute;
     top: 10px; left: 10px;
@@ -3216,9 +3328,11 @@ function openStrokeModal(charKey) {
   document.getElementById('smBtnQuiz').textContent = state.uiLang === 'en' ? '✍️ Trace Quiz' : '✍️ 跟着描写';
   document.getElementById('smFeedback').textContent = '';
 
+  smEditMode = false;
+  smActiveCharKey = cObj.s;
   const unlockArea = document.getElementById('smUnlockArea');
   if (state.unlockedChars[cObj.s]) {
-    showUnlockedSentence(cObj.s);
+    showUnlockedSentence(cObj.s, { autoSpeak: false });
   } else {
     unlockArea.classList.add('hidden');
     unlockArea.innerHTML = '';
@@ -3261,6 +3375,12 @@ function openStrokeModal(charKey) {
 }
 
 function closeStrokeModal() {
+  if (smSaveTimer) {
+    clearTimeout(smSaveTimer);
+    smSaveTimer = null;
+    if (smActiveCharKey && smEditMode) smSaveUnlockedSentence(smActiveCharKey, true);
+  }
+  smEditMode = false;
   document.getElementById('strokeModal').classList.add('hidden');
   if (hwInstance) {
     try { hwInstance.cancelQuiz(); } catch(e) {}
@@ -3309,21 +3429,274 @@ function startStrokeQuiz() {
   });
 }
 
-function showUnlockedSentence(charKey) {
+let smEditMode = false;
+let smActiveCharKey = '';
+let smSaveTimer = null;
+let smGenerating = false;
+
+function smEscapeAttr(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function smEscapeJs(str) {
+  return String(str == null ? '' : str)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\n/g, '\\n')
+    .replace(/\r/g, '');
+}
+
+function smSetSaveStatus(cls, text) {
+  const el = document.getElementById('smSaveStatus');
+  if (!el) return;
+  el.className = 'sm-save-status' + (cls ? ' ' + cls : '');
+  el.textContent = text;
+}
+
+function smEnsureCharSentObj(charKey) {
+  if (!CHAR_DATA[charKey] || !CHAR_DATA[charKey].sent) return null;
+  return CHAR_DATA[charKey].sent;
+}
+
+function smSendCharToJwb(ev, charKey) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (typeof jwbSendText === 'function') {
+    jwbSendText(charKey, 'char');
+  }
+}
+
+function smSendSentToJwb(ev, charKey) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  const s = smEnsureCharSentObj(charKey);
+  if (!s) return;
+  if (typeof jwbSendText === 'function') {
+    jwbSendText(s.s, 'sentence');
+  }
+}
+
+function smToggleEditMode(ev, charKey) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (smEditMode && smSaveTimer) {
+    clearTimeout(smSaveTimer);
+    smSaveTimer = null;
+    smSaveUnlockedSentence(charKey, true);
+  }
+  smEditMode = !smEditMode;
+  smActiveCharKey = charKey;
+  showUnlockedSentence(charKey, { autoSpeak: false });
+  if (smEditMode) {
+    setTimeout(() => {
+      const inp = document.getElementById('smEditZh');
+      if (inp && typeof inp.focus === 'function') inp.focus();
+    }, 30);
+  }
+}
+
+function smSaveUnlockedSentence(charKey, immediate) {
+  const s = smEnsureCharSentObj(charKey);
+  if (!s) return { ok: false, error: 'NoChar' };
+  const clean = {
+    s: String(s.s || '').trim(),
+    t: String(s.t || s.s || '').trim(),
+    p: String(s.p || '').trim(),
+    e: String(s.e || '').trim()
+  };
+  if (!overrides.charSentences || typeof overrides.charSentences !== 'object') {
+    overrides.charSentences = {};
+  }
+  overrides.charSentences[charKey] = clean;
+  CHAR_DATA[charKey].sent = Object.assign({}, clean);
+  const res = saveLocalOverrides(true);
+  if (res && res.ok === false) {
+    smSetSaveStatus('error', res.error === 'QuotaExceededError' ? '存储空间已满（QuotaExceededError）' : '保存失败');
+    return res;
+  }
+  smSetSaveStatus('', immediate ? '已自动保存（待云同步）' : '已自动保存');
+  return { ok: true };
+}
+
+function smUpdateField(charKey, field, val) {
+  const s = smEnsureCharSentObj(charKey);
+  if (!s) return;
+  if (field === 's') {
+    s.s = val;
+    s.t = val;
+  } else if (field === 'p') {
+    s.p = val;
+  } else if (field === 'e') {
+    s.e = val;
+  }
+  if (smSaveTimer) clearTimeout(smSaveTimer);
+  smSetSaveStatus('pending', '正在保存…');
+  smSaveTimer = setTimeout(() => {
+    smSaveTimer = null;
+    smSaveUnlockedSentence(charKey, false);
+  }, 250);
+}
+
+function smHandleZhKeydown(ev, charKey) {
+  if (!ev || ev.key !== 'Enter') return;
+  if (ev.isComposing || ev.keyCode === 229) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  smAutoFillPinyinEn(charKey);
+}
+
+async function smAutoFillPinyinEn(charKey) {
+  const s = smEnsureCharSentObj(charKey);
+  if (!s) return { ok: false, reason: 'NoChar' };
+  const zhInput = document.getElementById('smEditZh');
+  if (zhInput) {
+    s.s = zhInput.value;
+    s.t = zhInput.value;
+  }
+  const zh = String(s.s || '').trim();
+  if (!zh) {
+    smSetSaveStatus('error', '请先输入中文例句');
+    return { ok: false, reason: 'EmptyText' };
+  }
+  if (smGenerating) return { ok: false, reason: 'Busy' };
+
+  smGenerating = true;
+  const btn = document.getElementById('smGenBtn');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ 生成中…';
+  }
+  smSetSaveStatus('pending', '正在生成拼音和英文…');
+
+  let pyOk = false;
+  let enOk = false;
+  try {
+    const [pyRes, enRes] = await Promise.allSettled([
+      vsGeneratePinyin(zh),
+      vsTranslateZhToEn(zh)
+    ]);
+    if (pyRes.status === 'fulfilled' && pyRes.value) {
+      s.p = pyRes.value;
+      const pyEl = document.getElementById('smEditPy');
+      if (pyEl) pyEl.value = pyRes.value;
+      pyOk = true;
+    }
+    if (enRes.status === 'fulfilled' && enRes.value) {
+      s.e = enRes.value;
+      const enEl = document.getElementById('smEditEn');
+      if (enEl) enEl.value = enRes.value;
+      enOk = true;
+    }
+    smSaveUnlockedSentence(charKey, true);
+    if (pyOk && enOk) {
+      smSetSaveStatus('', '已生成拼音和英文并保存');
+    } else if (pyOk) {
+      smSetSaveStatus('default', '已生成拼音（英文翻译暂不可用，请手动补充）');
+    } else if (enOk) {
+      smSetSaveStatus('default', '已生成英文（拼音生成暂不可用，请手动补充）');
+    } else {
+      smSetSaveStatus('error', '自动生成失败，请检查网络或手动填写');
+    }
+  } finally {
+    smGenerating = false;
+    const btnAfter = document.getElementById('smGenBtn');
+    if (btnAfter) {
+      btnAfter.disabled = false;
+      btnAfter.textContent = '✨ 生成拼音/英文';
+    }
+  }
+  return { ok: pyOk || enOk, pyOk, enOk };
+}
+
+function smRestoreDefaultSentence(ev, charKey) {
+  if (ev && ev.stopPropagation) ev.stopPropagation();
+  if (smSaveTimer) {
+    clearTimeout(smSaveTimer);
+    smSaveTimer = null;
+  }
+  const def = typeof DEFAULT_CHAR_DATA !== 'undefined' && DEFAULT_CHAR_DATA[charKey];
+  if (!def || !def.sent) return false;
+  CHAR_DATA[charKey].sent = JSON.parse(JSON.stringify(def.sent));
+  if (overrides.charSentences && charKey in overrides.charSentences) {
+    delete overrides.charSentences[charKey];
+    saveLocalOverrides(true);
+  }
+  smEditMode = false;
+  showUnlockedSentence(charKey, { autoSpeak: false });
+  if (typeof jwbShowToast === 'function') {
+    jwbShowToast('已恢复「' + charKey + '」默认解锁例句');
+  }
+  return true;
+}
+
+function showUnlockedSentence(charKey, opts) {
   const data = CHAR_DATA[charKey];
-  if (!data) return;
+  if (!data || !data.sent) return;
+  smActiveCharKey = charKey;
   const s = data.sent;
+  const autoSpeak = !opts || opts.autoSpeak !== false;
   const area = document.getElementById('smUnlockArea');
   area.classList.remove('hidden');
-  area.innerHTML = `
-    <div class="unlock-box" onclick="speak('${s.s}')" style="cursor:pointer;">
-      <div class="unlock-badge">${state.uiLang==='en' ? '🎁 Unlocked Sentence (Tap to Listen)' : '🎁 解锁简单句子（点击朗读）'}</div>
-      ${state.showPinyin ? `<div style="font-size:1.05rem;color:#E74C3C;font-weight:700;">${s.p}</div>` : ''}
-      <div style="font-size:1.7rem;font-weight:900;color:#2C3E50;margin:4px 0;">${t(s)}</div>
-      ${state.showEn ? `<div style="font-size:0.95rem;color:#7F8C8D;font-weight:600;">${s.e}</div>` : ''}
+
+  const isCustom = !!(overrides && overrides.charSentences && overrides.charSentences[charKey]);
+  const badgeText = state.uiLang === 'en'
+    ? '🎁 Unlocked Sentence (Tap to Listen)'
+    : '🎁 解锁简单句子（点击朗读）';
+  const jsChar = smEscapeJs(charKey);
+
+  const headerHtml = `
+    <div class="unlock-header" onclick="event.stopPropagation()">
+      <div class="unlock-badge">${badgeText}${isCustom ? ' <span style="font-size:0.72rem;color:#1E8449;font-weight:700;">· 已编辑</span>' : ''}</div>
+      <div class="unlock-actions">
+        <button type="button" class="sm-act-btn jwb-send" title="发送汉字到白板" onclick="smSendCharToJwb(event, '${jsChar}')">字</button>
+        <button type="button" class="sm-act-btn jwb-send" title="发送句子到白板" onclick="smSendSentToJwb(event, '${jsChar}')">句</button>
+        <button type="button" class="sm-act-btn ${smEditMode ? 'editing' : ''}" id="smToggleEditBtn" onclick="smToggleEditMode(event, '${jsChar}')">${smEditMode ? '✅ 完成' : '✏️ 编辑'}</button>
+      </div>
     </div>
   `;
-  setTimeout(() => speak(s.s), 300);
+
+  if (smEditMode) {
+    area.innerHTML = `
+      <div class="unlock-box" onclick="event.stopPropagation()">
+        ${headerHtml}
+        <div class="sm-edit-form">
+          <div class="sm-edit-row">
+            <label for="smEditZh">
+              <span>中文例句</span>
+              <button type="button" class="sm-gen-btn" id="smGenBtn" onclick="smAutoFillPinyinEn('${jsChar}')">✨ 生成拼音/英文</button>
+            </label>
+            <input id="smEditZh" type="text" value="${smEscapeAttr(s.s)}" placeholder="输入中文例句，按回车自动生成拼音和英文" oninput="smUpdateField('${jsChar}', 's', this.value)" onkeydown="smHandleZhKeydown(event, '${jsChar}')">
+          </div>
+          <div class="sm-edit-row">
+            <label for="smEditPy"><span>拼音</span></label>
+            <input id="smEditPy" type="text" value="${smEscapeAttr(s.p)}" placeholder="输入拼音" oninput="smUpdateField('${jsChar}', 'p', this.value)">
+          </div>
+          <div class="sm-edit-row">
+            <label for="smEditEn"><span>英文释义</span></label>
+            <input id="smEditEn" type="text" value="${smEscapeAttr(s.e)}" placeholder="输入英文释义" oninput="smUpdateField('${jsChar}', 'e', this.value)">
+          </div>
+          <div class="sm-edit-footer">
+            <span id="smSaveStatus" class="sm-save-status default">${isCustom ? '已自动保存（点击☁云同步上传）' : '修改后自动保存，回车生成拼音/英文'}</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="sm-act-btn" onclick="smRestoreDefaultSentence(event, '${jsChar}')">↺ 恢复默认</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    return;
+  }
+
+  area.innerHTML = `
+    <div class="unlock-box" onclick="speak('${smEscapeJs(s.s)}')" style="cursor:pointer;">
+      ${headerHtml}
+      ${state.showPinyin ? `<div style="font-size:1.05rem;color:#E74C3C;font-weight:700;">${smEscapeAttr(s.p)}</div>` : ''}
+      <div style="font-size:1.7rem;font-weight:900;color:#2C3E50;margin:4px 0;">${smEscapeAttr(t(s))}</div>
+      ${state.showEn ? `<div style="font-size:0.95rem;color:#7F8C8D;font-weight:600;">${smEscapeAttr(s.e)}</div>` : ''}
+    </div>
+  `;
+  if (autoSpeak) setTimeout(() => speak(s.s), 300);
 }
 
 
@@ -3442,10 +3815,42 @@ function checkWbByIdx(btn, exIdx, optIdx, fbId) {
 // ==========================================
 const DEFAULT_BOOKS = JSON.parse(JSON.stringify(BOOKS));
 const DEFAULT_WORKBOOK_DATA = JSON.parse(JSON.stringify(WORKBOOK_DATA));
+const DEFAULT_CHAR_DATA = JSON.parse(JSON.stringify(CHAR_DATA));
 const LS_OVERRIDES_KEY = 'esck_overrides_v1';
 const LS_GH_CONFIG_KEY = 'esck_gh_config_v1';
 
-let overrides = { books: {}, workbook: {}, updatedAt: '' };
+let overrides = { books: {}, workbook: {}, charSentences: {}, vocabSentences: {}, updatedAt: '' };
+
+function readLocalVocabSentencesSafe() {
+  try {
+    const raw = localStorage.getItem('qsxzw_vocab_sentences_v1');
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function writeLocalVocabSentencesSafe(obj) {
+  try {
+    localStorage.setItem('qsxzw_vocab_sentences_v1', JSON.stringify(obj || {}));
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+function syncLocalVocabSentencesIntoOverrides() {
+  const localVs = readLocalVocabSentencesSafe();
+  if (!overrides.vocabSentences || typeof overrides.vocabSentences !== 'object') {
+    overrides.vocabSentences = {};
+  }
+  overrides.vocabSentences = Object.assign({}, overrides.vocabSentences, localVs);
+  if (!overrides.charSentences || typeof overrides.charSentences !== 'object') {
+    overrides.charSentences = {};
+  }
+}
 let editorCtx = { type: null, idx: -1 };
 
 function toBase64(str) {
@@ -3469,9 +3874,15 @@ function updateDirtyIndicator() {
 
 function applyOverrides(data) {
   if (!data || typeof data !== 'object') return;
+  const hasIncomingVocab = !!(data.vocabSentences && typeof data.vocabSentences === 'object');
+  const existingLocalVocab = readLocalVocabSentencesSafe();
   overrides = {
     books: data.books && typeof data.books === 'object' ? data.books : {},
     workbook: data.workbook && typeof data.workbook === 'object' ? data.workbook : {},
+    charSentences: data.charSentences && typeof data.charSentences === 'object' ? JSON.parse(JSON.stringify(data.charSentences)) : {},
+    vocabSentences: hasIncomingVocab
+      ? JSON.parse(JSON.stringify(data.vocabSentences))
+      : existingLocalVocab,
     updatedAt: data.updatedAt || ''
   };
   for (const bKey of Object.keys(DEFAULT_BOOKS)) {
@@ -3479,6 +3890,9 @@ function applyOverrides(data) {
   }
   for (const bKey of Object.keys(DEFAULT_WORKBOOK_DATA)) {
     WORKBOOK_DATA[bKey] = JSON.parse(JSON.stringify(DEFAULT_WORKBOOK_DATA[bKey]));
+  }
+  for (const cKey of Object.keys(DEFAULT_CHAR_DATA)) {
+    CHAR_DATA[cKey] = JSON.parse(JSON.stringify(DEFAULT_CHAR_DATA[cKey]));
   }
   for (const [key, lessonObj] of Object.entries(overrides.books)) {
     const [bId, lId] = key.split(':');
@@ -3492,6 +3906,19 @@ function applyOverrides(data) {
     if (!WORKBOOK_DATA[bId]) WORKBOOK_DATA[bId] = {};
     WORKBOOK_DATA[bId][String(lId)] = JSON.parse(JSON.stringify(wbObj));
   }
+  for (const [cKey, sentObj] of Object.entries(overrides.charSentences)) {
+    if (sentObj && typeof sentObj === 'object' && CHAR_DATA[cKey]) {
+      CHAR_DATA[cKey].sent = {
+        s: String(sentObj.s || ''),
+        t: String(sentObj.t || sentObj.s || ''),
+        p: String(sentObj.p || ''),
+        e: String(sentObj.e || '')
+      };
+    }
+  }
+  if (hasIncomingVocab) {
+    writeLocalVocabSentencesSafe(overrides.vocabSentences);
+  }
   LESSONS = BOOKS[state.currentBook];
   if (state.currentLesson) {
     state.currentLesson = LESSONS.find(l => l.id === state.currentLesson.id) || null;
@@ -3500,15 +3927,21 @@ function applyOverrides(data) {
 
 function saveLocalOverrides(markDirty = true) {
   overrides.updatedAt = new Date().toISOString();
+  let saveOk = true;
+  let saveErr = null;
   try {
     localStorage.setItem(LS_OVERRIDES_KEY, JSON.stringify(overrides));
   } catch (e) {
+    saveOk = false;
+    const isQuota = e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+    saveErr = isQuota ? 'QuotaExceededError' : (e && e.message ? e.message : 'SaveError');
     console.warn('localStorage save failed:', e);
   }
   if (markDirty) {
     state.dirty = true;
     updateDirtyIndicator();
   }
+  return { ok: saveOk, error: saveErr };
 }
 
 function recordCurrentLessonOverride(target) {
@@ -3796,6 +4229,7 @@ async function syncPushToGitHub() {
       throw new Error(`读取文件失败 (${getRes.status}): ${errData.message || ''}`);
     }
 
+    syncLocalVocabSentencesIntoOverrides();
     overrides.updatedAt = new Date().toISOString();
     const jsonStr = JSON.stringify(overrides, null, 2);
     const body = {
@@ -3854,6 +4288,7 @@ async function syncPullFromGitHub(silent = false) {
 }
 
 function exportJsonBackup() {
+  syncLocalVocabSentencesIntoOverrides();
   const blob = new Blob([JSON.stringify(overrides, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -4194,6 +4629,12 @@ function jwbHandleKeydown(e) {
     if (typeof closeVocabSentenceModal === 'function') closeVocabSentenceModal();
     return;
   }
+  const smModal = document.getElementById('strokeModal');
+  if (smModal && !smModal.classList.contains('hidden')) {
+    e.preventDefault();
+    if (typeof closeStrokeModal === 'function') closeStrokeModal();
+    return;
+  }
   if (jwbHasOpenModal()) return;
   if (jwbState.open) {
     e.preventDefault();
@@ -4312,6 +4753,10 @@ function vsSaveNow() {
   const res = vsPersistStore(store);
   if (res.ok) {
     vsState.hasCustom = true;
+    if (typeof overrides === 'object' && overrides) {
+      overrides.vocabSentences = JSON.parse(JSON.stringify(store));
+      if (typeof saveLocalOverrides === 'function') saveLocalOverrides(true);
+    }
     vsSetSaveStatus('', '已自动保存');
   } else if (res.error === 'QuotaExceededError') {
     vsSetSaveStatus('error', '存储空间已满（QuotaExceededError），本次修改未能保存！');
@@ -4517,6 +4962,11 @@ function vsRestoreDefaults() {
       vsSetSaveStatus('error', res.error === 'QuotaExceededError' ? '存储空间已满（QuotaExceededError）' : `恢复失败：${res.error}`);
       return false;
     }
+  }
+  if (typeof overrides === 'object' && overrides) {
+    if (!overrides.vocabSentences || typeof overrides.vocabSentences !== 'object') overrides.vocabSentences = {};
+    delete overrides.vocabSentences[vsState.storageKey];
+    if (typeof saveLocalOverrides === 'function') saveLocalOverrides(true);
   }
   vsState.hasCustom = false;
   vsState.items = vsExtractDefaultSentences(l, vsState.word);
@@ -4829,7 +5279,7 @@ async function vsAutoFillPinyinEn(idx) {
   <div class="modal-card wide">
     <button class="modal-close" onclick="closeSyncModal()">✕</button>
     <h2 style="margin-bottom:6px;font-size:1.35rem;color:#2C3E50;">☁️ GitHub 云同步设置</h2>
-    <p style="font-size:0.88rem;color:#7F8C8D;margin-bottom:14px;">编辑后的内容会直接同步到你的 GitHub JSON 文件，以后任何设备打开上课都能自动同步最新内容。</p>
+    <p style="font-size:0.88rem;color:#7F8C8D;margin-bottom:14px;">编辑后的课程内容、词汇例句与单字解锁例句会统一同步到你的 GitHub <code>course_edits.json</code>，以后任何设备打开上课都能自动同步。</p>
     <div class="form-group">
       <label>GitHub 用户名 (Owner)</label>
       <input id="ghOwner" placeholder="例如：yourname">
