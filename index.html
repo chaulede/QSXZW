@@ -12504,25 +12504,35 @@ function getGhConfig() {
     const saved = JSON.parse(localStorage.getItem(LS_GH_CONFIG_KEY) || '{}');
     if (!saved.owner && location.hostname.endsWith('.github.io')) {
       saved.owner = location.hostname.replace('.github.io', '');
-      const parts = location.pathname.split('/').filter(Boolean);
-      saved.repo = parts.length > 1 ? parts[0] : location.hostname;
+    }
+    let repo = (saved.repo || '').trim();
+    if (!repo || repo.toLowerCase() === 'chaulede.github.io') {
+      if (location.hostname.endsWith('.github.io')) {
+        const parts = location.pathname.split('/').filter(Boolean);
+        const firstPart = parts.length > 0 ? parts[0] : '';
+        repo = (firstPart && !firstPart.toLowerCase().endsWith('.html')) ? firstPart : 'QSXZW';
+      } else {
+        repo = 'QSXZW';
+      }
     }
     return {
       owner: saved.owner || '',
-      repo: saved.repo || '',
+      repo: repo || 'QSXZW',
       branch: saved.branch || 'main',
       path: saved.path || 'course_edits.json',
       token: saved.token || ''
     };
   } catch (e) {
-    return { owner: '', repo: '', branch: 'main', path: 'course_edits.json', token: '' };
+    return { owner: '', repo: 'QSXZW', branch: 'main', path: 'course_edits.json', token: '' };
   }
 }
 
 function saveGhConfigFromForm() {
+  let repoVal = document.getElementById('ghRepo').value.trim();
+  if (!repoVal || repoVal.toLowerCase() === 'chaulede.github.io') repoVal = 'QSXZW';
   const cfg = {
     owner: document.getElementById('ghOwner').value.trim(),
-    repo: document.getElementById('ghRepo').value.trim(),
+    repo: repoVal,
     branch: document.getElementById('ghBranch').value.trim() || 'main',
     path: document.getElementById('ghPath').value.trim().replace(/^\/+/, '') || 'course_edits.json',
     token: document.getElementById('ghToken').value.trim()
@@ -13873,7 +13883,7 @@ async function vsAutoFillPinyinEn(idx) {
     </div>
     <div class="form-group">
       <label>仓库名 (Repository)</label>
-      <input id="ghRepo" placeholder="例如：yourname.github.io 或 chinese-class">
+      <input id="ghRepo" value="QSXZW" placeholder="QSXZW">
     </div>
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
       <div class="form-group">
