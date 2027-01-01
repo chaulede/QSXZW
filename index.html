@@ -3464,17 +3464,25 @@ function smEnsureCharSentObj(charKey) {
 
 function smSendCharToJwb(ev, charKey) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
-  if (typeof jwbSendText === 'function') {
-    jwbSendText(charKey, 'char');
+  if (typeof jwbSendToBoard === 'function') {
+    const cObj = (state && state.currentLesson && Array.isArray(state.currentLesson.chars))
+      ? state.currentLesson.chars.find((c) => c.s === charKey)
+      : null;
+    jwbSendToBoard(cObj || { s: charKey, t: charKey, p: '', e: '' }, 'char');
   }
 }
 
 function smSendSentToJwb(ev, charKey) {
   if (ev && ev.stopPropagation) ev.stopPropagation();
   const s = smEnsureCharSentObj(charKey);
-  if (!s) return;
-  if (typeof jwbSendText === 'function') {
-    jwbSendText(s.s, 'sentence');
+  if (!s || !String(s.s || '').trim()) return;
+  if (typeof jwbSendToBoard === 'function') {
+    jwbSendToBoard({
+      s: String(s.s || '').trim(),
+      t: String(s.t || s.s || '').trim(),
+      p: String(s.p || '').trim(),
+      e: String(s.e || '').trim()
+    }, 'sentence');
   }
 }
 
@@ -3505,6 +3513,10 @@ function smSaveUnlockedSentence(charKey, immediate) {
     p: String(s.p || '').trim(),
     e: String(s.e || '').trim()
   };
+  if (!clean.s && !clean.p && !clean.e) {
+    smSetSaveStatus('error', '例句为空，未保存空白内容');
+    return { ok: false, error: 'Empty' };
+  }
   if (!overrides.charSentences || typeof overrides.charSentences !== 'object') {
     overrides.charSentences = {};
   }
@@ -3846,7 +3858,15 @@ function syncLocalVocabSentencesIntoOverrides() {
   if (!overrides.vocabSentences || typeof overrides.vocabSentences !== 'object') {
     overrides.vocabSentences = {};
   }
-  overrides.vocabSentences = Object.assign({}, overrides.vocabSentences, localVs);
+  const mergedVs = Object.assign({}, overrides.vocabSentences, localVs);
+  const cleanedVs = {};
+  Object.keys(mergedVs).forEach((k) => {
+    if (Array.isArray(mergedVs[k])) {
+      const { cleaned } = vsCleanStoredList(mergedVs[k]);
+      if (cleaned.length > 0) cleanedVs[k] = cleaned;
+    }
+  });
+  overrides.vocabSentences = cleanedVs;
   if (!overrides.charSentences || typeof overrides.charSentences !== 'object') {
     overrides.charSentences = {};
   }
@@ -4741,23 +4761,81 @@ function vsExtractDefaultSentences(lesson, word) {
   return out;
 }
 
+function vsNormalizeItem(it) {
+  if (!it || typeof it !== 'object') return { s: '', t: '', p: '', e: '' };
+  const s = String(it.s != null ? it.s : '').trim();
+  const tVal = String(it.t != null && String(it.t).trim() ? it.t : s).trim();
+  const p = String(it.p != null ? it.p : '').trim();
+  const e = String(it.e != null ? it.e : '').trim();
+  return { s, t: tVal, p, e };
+}
+
+function vsIsBlankItem(it) {
+  const n = vsNormalizeItem(it);
+  return !n.s && !n.t && !n.p && !n.e;
+}
+
+function vsPruneBlankItems(items) {
+  const list = Array.isArray(items) ? items : [];
+  const cleaned = [];
+  let removedCount = 0;
+  list.forEach((it) => {
+    if (vsIsBlankItem(it)) {
+      removedCount++;
+    } else {
+      cleaned.push(vsNormalizeItem(it));
+    }
+  });
+  return { cleaned, removedCount };
+}
+
+function vsCleanStoredList(rawList) {
+  const { cleaned, removedCount } = vsPruneBlankItems(rawList);
+  return { cleaned, removedCount };
+}
+
+function vsFocusNewSentenceInput(idx) {
+  const tryFocus = () => {
+    const container = document.getElementById('vsListContainer');
+    let card = null;
+    if (container && typeof container.querySelector === 'function') {
+      card = container.querySelector(`.vs-item[data-vs-idx="${idx}"]`);
+    } else if (typeof document.querySelector === 'function') {
+      card = document.querySelector(`.vs-item[data-vs-idx="${idx}"]`);
+    }
+    if (card) {
+      if (typeof card.scrollIntoView === 'function') {
+        try { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+      }
+      const inp = typeof card.querySelector === 'function' ? card.querySelector('input[data-vs-field="s"]') : null;
+      if (inp && typeof inp.focus === 'function') inp.focus();
+    } else if (typeof document.querySelector === 'function') {
+      const inp = document.querySelector(`.vs-item[data-vs-idx="${idx}"] input[data-vs-field="s"]`);
+      if (inp && typeof inp.focus === 'function') inp.focus();
+    }
+  };
+  setTimeout(tryFocus, 20);
+}
+
 function vsSaveNow() {
   if (!vsState.storageKey) return { ok: false, error: 'NoKey' };
   const store = vsLoadStore();
-  store[vsState.storageKey] = vsState.items.map((it) => ({
-    s: String(it.s || ''),
-    t: String(it.t || it.s || ''),
-    p: String(it.p || ''),
-    e: String(it.e || '')
-  }));
+  const { cleaned } = vsPruneBlankItems(vsState.items);
+
+  if (cleaned.length > 0) {
+    store[vsState.storageKey] = cleaned;
+  } else {
+    delete store[vsState.storageKey];
+  }
+
   const res = vsPersistStore(store);
   if (res.ok) {
-    vsState.hasCustom = true;
+    vsState.hasCustom = cleaned.length > 0;
     if (typeof overrides === 'object' && overrides) {
       overrides.vocabSentences = JSON.parse(JSON.stringify(store));
       if (typeof saveLocalOverrides === 'function') saveLocalOverrides(true);
     }
-    vsSetSaveStatus('', '已自动保存');
+    vsSetSaveStatus(cleaned.length ? '' : 'default', cleaned.length ? '已自动保存' : '空白草稿未保存');
   } else if (res.error === 'QuotaExceededError') {
     vsSetSaveStatus('error', '存储空间已满（QuotaExceededError），本次修改未能保存！');
     if (typeof jwbShowToast === 'function') {
@@ -4786,15 +4864,16 @@ function vsRenderList() {
     editBtn.classList.toggle('active', vsState.editMode);
     editBtn.textContent = vsState.editMode ? '✅ 完成编辑' : '✏️ 编辑例句';
   }
+  const visibleItems = vsState.editMode ? vsState.items : vsState.items.filter((it) => !vsIsBlankItem(it));
   if (titleEl) {
-    titleEl.textContent = `例句列表（${vsState.items.length}）`;
+    titleEl.textContent = `例句列表（${visibleItems.length}）`;
   }
   if (!container) return;
   if (container.classList && typeof container.classList.toggle === 'function') {
-    container.classList.toggle('vs-single-stage', !vsState.editMode && vsState.items.length === 1);
+    container.classList.toggle('vs-single-stage', !vsState.editMode && visibleItems.length === 1);
   }
 
-  if (!vsState.items.length) {
+  if (!visibleItems.length) {
     container.innerHTML = `
       <div class="vs-empty">
         <p>当前词汇暂无匹配例句。</p>
@@ -4836,6 +4915,7 @@ function vsRenderList() {
     `).join('');
   } else {
     container.innerHTML = vsState.items.map((it, idx) => {
+      if (vsIsBlankItem(it)) return '';
       const displayZh = (typeof state !== 'undefined' && state.isTrad && it.t) ? it.t : it.s;
       return `
       <div class="vs-item" data-vs-idx="${idx}">
@@ -4874,14 +4954,30 @@ function openVocabSentenceModal(idx) {
 
   const store = vsLoadStore();
   if (Array.isArray(store[vsState.storageKey])) {
-    vsState.items = store[vsState.storageKey].map((it) => ({
-      s: String(it.s || ''),
-      t: String(it.t || it.s || ''),
-      p: String(it.p || ''),
-      e: String(it.e || '')
-    }));
-    vsState.hasCustom = true;
-    vsSetSaveStatus('', '已自动保存');
+    const { cleaned, removedCount } = vsCleanStoredList(store[vsState.storageKey]);
+    if (removedCount > 0) {
+      if (cleaned.length > 0) {
+        store[vsState.storageKey] = cleaned;
+      } else {
+        delete store[vsState.storageKey];
+      }
+      vsPersistStore(store);
+      if (typeof overrides === 'object' && overrides) {
+        overrides.vocabSentences = JSON.parse(JSON.stringify(store));
+        if (typeof saveLocalOverrides === 'function') saveLocalOverrides(false);
+      }
+    }
+    if (cleaned.length > 0) {
+      vsState.items = cleaned;
+      vsState.hasCustom = true;
+      vsSetSaveStatus('', removedCount > 0 ? `已自动清理 ${removedCount} 条空白例句` : '已自动保存');
+    } else {
+      vsState.items = vsExtractDefaultSentences(l, word);
+      vsState.hasCustom = false;
+      vsSetSaveStatus('default', removedCount > 0
+        ? `已自动清理 ${removedCount} 条空白例句`
+        : (vsState.items.length ? '课本默认例句（编辑后自动保存）' : '暂无默认例句，可点击新增'));
+    }
   } else {
     vsState.items = vsExtractDefaultSentences(l, word);
     vsState.hasCustom = false;
@@ -4907,6 +5003,11 @@ function closeVocabSentenceModal() {
     clearTimeout(vsState.saveTimer);
     vsState.saveTimer = null;
     vsSaveNow();
+  } else {
+    const { cleaned, removedCount } = vsPruneBlankItems(vsState.items);
+    if (removedCount > 0) {
+      vsState.items = cleaned;
+    }
   }
   const modal = document.getElementById('vocabSentenceModal');
   if (modal) modal.classList.add('hidden');
@@ -4920,7 +5021,26 @@ function vsHandleBackdropClick(e) {
 }
 
 function vsToggleEditMode() {
-  vsState.editMode = !vsState.editMode;
+  if (vsState.editMode) {
+    if (vsState.saveTimer) {
+      clearTimeout(vsState.saveTimer);
+      vsState.saveTimer = null;
+    }
+    const { cleaned, removedCount } = vsPruneBlankItems(vsState.items);
+    vsState.items = cleaned;
+    vsState.editMode = false;
+    if (removedCount > 0) {
+      vsSaveNow();
+      const msg = `已跳过 ${removedCount} 条空白例句`;
+      vsSetSaveStatus('default', msg);
+      if (typeof jwbShowToast === 'function') jwbShowToast(msg);
+    } else if (vsState.hasCustom || vsState.items.length > 0) {
+      vsSaveNow();
+    }
+    vsRenderList();
+    return;
+  }
+  vsState.editMode = true;
   vsRenderList();
 }
 
@@ -4935,9 +5055,11 @@ function vsUpdateField(idx, field, value) {
 
 function vsAddSentence() {
   vsState.items.push({ s: '', t: '', p: '', e: '' });
+  const newIdx = vsState.items.length - 1;
   vsState.editMode = true;
-  vsSaveNow();
+  vsSetSaveStatus('pending', '请输入中文例句（回车生成拼音/英文，空白草稿不会保存）');
   vsRenderList();
+  vsFocusNewSentenceInput(newIdx);
 }
 
 function vsDeleteSentence(idx) {
