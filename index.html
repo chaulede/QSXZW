@@ -1645,6 +1645,42 @@ body.jwb-open .vs-footer {
   padding: 10px 16px;
 }
 
+
+/* === v4 Auto Pinyin & English Generator UI === */
+.vs-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vs-gen-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1.5px solid #BFDBFE;
+  background: #EFF6FF;
+  color: #1D4ED8;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.vs-gen-btn:hover:not(:disabled) {
+  background: #2563EB;
+  border-color: #1D4ED8;
+  color: #FFFFFF;
+}
+.vs-gen-btn:disabled {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 </style>
 <script src="https://cdn.jsdelivr.net/npm/hanzi-writer@3.5/dist/hanzi-writer.min.js"></script>
 </head>
@@ -2274,31 +2310,183 @@ function pickMatch(el) {
 }
 
 // Game 3: Sentence Scramble
-function splitSentence(str) {
-  // Split into readable 1-2 char chunks removing punctuation for easy kid dragging/clicking
-  const clean = str.replace(/[，。！？、,.\!?]/g, '');
-  const tokens = [];
-  let i = 0;
-  while (i < clean.length) {
-    if (i + 2 <= clean.length && Math.random() > 0.35) {
-      tokens.push(clean.slice(i, i + 2));
-      i += 2;
-    } else {
-      tokens.push(clean.slice(i, i + 1));
-      i += 1;
+const ORDER_CORE_WORDS = [
+  // Calendar / Time
+  '今天', '明天', '昨天', '前天', '后天', '今年', '去年', '明年', '每天', '天天',
+  '早上', '上午', '中午', '下午', '晚上', '现在', '刚才', '有时', '常常', '经常',
+  '以后', '放学后', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六', '星期天', '星期日',
+  '礼拜一', '礼拜二', '礼拜三', '礼拜四', '礼拜五', '礼拜六', '礼拜天', '生日', '新年', '春节',
+  '周末', '一年', '一天', '一斤', '一块', '一只', '一条', '一间', '一门', '一月', '二月', '三月',
+  '四月', '五月', '六月', '七月', '八月', '九月', '十月', '十一月', '十二月', '一刻', '三刻',
+  // People / Family
+  '我', '你', '您', '他', '她', '它', '牠', '我们', '你们', '他们', '她们', '它们', '牠们',
+  '爸爸', '妈妈', '哥哥', '姐姐', '弟弟', '妹妹', '爷爷', '奶奶', '外公', '外婆',
+  '家人', '一家人', '独生子', '独生女', '孩子', '小朋友', '好朋友', '朋友', '同学', '老师',
+  '学生', '小学生', '中学生', '大学生', '男生', '女生', '医生', '商人',
+  // Countries / Languages / Places
+  '中国', '中国人', '美国', '美国人', '英国', '英国人', '法国', '法国人', '哪国人', '哪国',
+  '北京', '上海', '中文', '中文书', '英语', '法语', '语言', '学院路', '百乐商场', '文光小学', '平天学校',
+  '学校', '教室', '教学楼', '礼堂', '图书馆', '游泳池', '操场', '公园', '海边', '海里',
+  '医院', '公司', '动物园', '商场', '商店', '书店', '鞋店', '饭店', '游乐场', '滑冰场',
+  '花园', '车库', '房子', '房间', '客厅', '厨房', '卧室', '卫生间', '厕所', '这里', '那里', '哪里',
+  // High-frequency verbs / nouns / phrases / connectors
+  '喜欢', '可以', '不行', '不要', '不会', '不能', '不是', '没有', '应该', '觉得', '因为', '所以',
+  '但是', '如果', '虽然', '什么', '怎么', '怎么样', '为什么', '多少', '多大', '哪年', '哪里', '谁',
+  '一起', '等于', '收到', '礼物', '蛋糕', '生日蛋糕', '生日礼物', '作业', '做作业', '家务', '做家务',
+  '课外活动', '运动', '跑步', '游泳', '踢足球', '打羽毛球', '画画儿', '弹钢琴', '看动画片', '玩儿游戏',
+  '玩儿沙子', '吃东西', '买东西', '看书', '写字', '种菜', '收拾', '扫地', '洗衣服', '做饭',
+  '起床', '睡觉', '上课', '下课', '上学', '放学', '去上学', '回家', '上班', '开车', '走路',
+  '骑自行车', '自行车', '公共汽车', '出租车', '火车', '飞机', '地铁', '校车', '校服',
+  '衬衫', '毛衣', 'T恤', '长裤', '牛仔裤', '短裤', '外套', '裙子', '袜子', '皮鞋', '羽绒服',
+  '帽子', '围巾', '手套', '靴子', '运动鞋', '雨衣', '雨鞋', '衣服',
+  '水果', '青菜', '米饭', '面条儿', '面包', '牛奶', '果汁', '汽水', '早饭', '午饭', '晚饭',
+  '中餐', '西餐', '炒饭', '炒面', '蒸鱼', '包子', '饺子', '牛排', '薯条', '热狗', '三明治',
+  '薯片', '糖果', '巧克力', '冰淇淋', '甜品', '零食', '黄瓜', '胡萝卜', '西红柿', '西蓝花',
+  '土豆', '西瓜', '苹果', '太阳', '太阳系', '地球', '月亮', '星星', '天上', '天气', '晴天', '多云',
+  '下雨', '下雪', '老虎', '大象', '猴子', '熊猫', '竹子', '金鱼', '乌龟', '宠物', '动物', '尾巴',
+  '眼睛', '鼻子', '嘴巴', '耳朵', '头发', '书包', '本子', '课本', '练习册', '笔盒', '彩笔', '尺子', '剪刀',
+  '书桌', '椅子', '沙发', '书架', '书柜', '衣柜', '桌子', '桌子上', '脚上', '房间里', '书包里', '笔盒里',
+  '客厅里', '学校里', '花园里', '商场里', '手机', '电话', '打电话', '号码', '自己', '工作',
+  '谢谢', '谢谢你', '谢谢您', '不用谢', '对不起', '没关系', '不客气', '早上好', '再见', '请进', '请坐',
+  '快乐', '开心', '可爱', '漂亮', '出生', '长大', '很多', '一点儿', '有的人', '有的', '常常',
+  '圆圆的', '黑黑的', '长长的', '短短的', '大大的', '小小的', '名字', '颜色', '白色', '黑色',
+  '蓝色', '红色', '黄色', '绿色', '粉色', '橙色', '灰色', '棕色', '紫色', '数学', '美术', '音乐', '体育', '电脑'
+];
+
+// Explicit guard list: never allow these merged cross-word artifacts as single tokens
+const ORDER_BAD_MERGES = new Set([
+  '是我', '我的', '你的', '他的', '她的', '它的', '牠的',
+  '的是', '的生', '天九', '月三', '号星', '天今', '天你', '天他', '天她'
+]);
+
+const ORDER_DATE_TIME_RE = /^(?:[一二三四五六七八九十〇零]{4}年|(?:十[一二]|[一二三四五六七八九十])月|(?:三十一|三十|二十[一二三四五六七八九]|二十|十[一二三四五六七八九]|[一二三四五六七八九十])(?:号|號|日)|(?:十二|十一|[一二三四五六七八九十两兩])(?:点|點)(?:半|一刻|三刻|零[一二三四五六七八九]分)?|星期[一二三四五六日天]|礼拜[一二三四五六日天]|禮拜[一二三四五六日天]|T恤|[0-9]+(?:号|號|室|岁|歲|块|塊|斤|年|月|日)?)/;
+
+let _orderDictCache = null;
+
+function getOrderDictionary(lessonVocab) {
+  if (!_orderDictCache) {
+    const dict = new Set();
+    ORDER_CORE_WORDS.forEach((w) => {
+      if (w && w.length >= 2 && !ORDER_BAD_MERGES.has(w)) dict.add(w);
+    });
+    if (typeof BOOKS !== 'undefined' && BOOKS) {
+      Object.values(BOOKS).forEach((lessons) => {
+        if (!Array.isArray(lessons)) return;
+        lessons.forEach((les) => {
+          if (les && Array.isArray(les.vocab)) {
+            les.vocab.forEach((v) => {
+              if (!v) return;
+              [v.s, v.t].forEach((txt) => {
+                const s = String(txt || '').trim();
+                if (s.length >= 2 && s.length <= 6 && !ORDER_BAD_MERGES.has(s)) {
+                  dict.add(s);
+                }
+              });
+            });
+          }
+        });
+      });
     }
+    _orderDictCache = dict;
   }
+  if (!Array.isArray(lessonVocab) || !lessonVocab.length) return _orderDictCache;
+  const merged = new Set(_orderDictCache);
+  lessonVocab.forEach((v) => {
+    if (!v) return;
+    [v.s, v.t].forEach((txt) => {
+      const s = String(txt || '').trim();
+      if (s.length >= 2 && s.length <= 6 && !ORDER_BAD_MERGES.has(s)) {
+        merged.add(s);
+      }
+    });
+  });
+  return merged;
+}
+
+function segmentFallbackUnmatched(fragment) {
+  if (!fragment) return [];
+  if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+    const seg = new Intl.Segmenter('zh', { granularity: 'word' });
+    const out = [];
+    for (const part of seg.segment(fragment)) {
+      const tok = part.segment;
+      if (!tok || !tok.trim()) continue;
+      if (ORDER_BAD_MERGES.has(tok) && tok.length > 1) {
+        for (const ch of Array.from(tok)) out.push(ch);
+      } else {
+        out.push(tok);
+      }
+    }
+    return out;
+  }
+  // Safe single-character fallback (never arbitrarily glue 2 unrelated chars!)
+  return Array.from(fragment).filter((ch) => ch.trim().length > 0);
+}
+
+function tokenizeSentenceForOrder(sentence, lessonVocab) {
+  const raw = String(sentence || '').trim();
+  if (!raw) return [];
+  const dict = getOrderDictionary(lessonVocab);
+  // Split strictly at punctuation boundaries so unrelated words across clauses never merge
+  const clauses = raw.split(/[，。！？、,.!?;；：:\s]+/).filter(Boolean);
+  const tokens = [];
+
+  for (const clause of clauses) {
+    let i = 0;
+    let unmatched = '';
+    const flushUnmatched = () => {
+      if (!unmatched) return;
+      tokens.push(...segmentFallbackUnmatched(unmatched));
+      unmatched = '';
+    };
+
+    while (i < clause.length) {
+      const rest = clause.slice(i);
+      // 1. Protect dates, years, months, days, times, weekdays, numbers
+      const dtMatch = rest.match(ORDER_DATE_TIME_RE);
+      if (dtMatch && dtMatch[0].length >= 2) {
+        flushUnmatched();
+        tokens.push(dtMatch[0]);
+        i += dtMatch[0].length;
+        continue;
+      }
+      // 2. Longest-match against 4-book vocab + core Chinese dictionary (6 down to 2)
+      let matched = '';
+      const maxLen = Math.min(6, rest.length);
+      for (let len = maxLen; len >= 2; len--) {
+        const cand = rest.slice(0, len);
+        if (dict.has(cand)) {
+          matched = cand;
+          break;
+        }
+      }
+      if (matched) {
+        flushUnmatched();
+        tokens.push(matched);
+        i += matched.length;
+      } else {
+        unmatched += clause[i];
+        i += 1;
+      }
+    }
+    flushUnmatched();
+  }
+
   return tokens;
+}
+
+function splitSentence(str, lessonVocab) {
+  return tokenizeSentenceForOrder(str, lessonVocab);
 }
 
 function renderScramble() {
   const sents = state.currentLesson.sentences;
   const sObj = sents[state.scrambleIdx % sents.length];
-  const targetStr = t(sObj).replace(/[，。！？、,.\!?]/g, '');
+  const targetStr = t(sObj).replace(/[，。！？、,.!?;；：:\s]/g, '');
   state.scrambleTarget = targetStr;
   state.scrambleRaw = sObj.s;
   state.scrambleBuilt = [];
-  state.scrambleTokens = splitSentence(targetStr).map((tok, i) => ({ tok, i, used: false }));
+  state.scrambleTokens = tokenizeSentenceForOrder(t(sObj), state.currentLesson.vocab).map((tok, i) => ({ tok, i, used: false }));
   const shuffled = [...state.scrambleTokens].sort(() => Math.random() - 0.5);
 
   document.getElementById('gameStage').innerHTML = `
@@ -3984,8 +4172,11 @@ function vsRenderList() {
       <div class="vs-item" data-vs-idx="${idx}">
         <div class="vs-item-edit-grid">
           <div class="vs-field">
-            <label>中文例句 ${idx + 1}</label>
-            <input type="text" data-vs-field="s" value="${esc(it.s)}" placeholder="输入中文例句" oninput="vsUpdateField(${idx}, 's', this.value)">
+            <div class="vs-label-row">
+              <label>中文例句 ${idx + 1}</label>
+              <button type="button" class="vs-gen-btn" id="vsGenBtn-${idx}" onclick="vsAutoFillPinyinEn(${idx})" title="根据中文自动生成拼音和英文（在中文框按 Enter 也可触发）">✨ 生成拼音/英文</button>
+            </div>
+            <input type="text" data-vs-field="s" value="${esc(it.s)}" placeholder="输入中文例句，按回车自动生成拼音和英文" oninput="vsUpdateField(${idx}, 's', this.value)" onkeydown="vsHandleZhKeydown(event, ${idx})">
           </div>
           <div class="vs-field">
             <label>拼音</label>
@@ -4168,6 +4359,228 @@ function vsSendSentence(idx) {
     p: (it.p || '').trim(),
     e: (it.e || '').trim()
   }, 'sentence');
+}
+
+
+/* === v4 Zero-Key Auto Pinyin & English Generator === */
+const VS_PINYIN_CDNS = [
+  'https://cdn.jsdelivr.net/npm/pinyin-pro@3.26.0/dist/index.js',
+  'https://unpkg.com/pinyin-pro@3.26.0/dist/index.js'
+];
+const VS_PINYIN_TIMEOUT_MS = 8000;
+const VS_TRANSLATE_TIMEOUT_MS = 7000;
+let vsPinyinLoadPromise = null;
+const vsGeneratingSet = new Set();
+
+function vsLoadScriptWithTimeout(src, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const script = document.createElement('script');
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      script.onload = null;
+      script.onerror = null;
+      reject(new Error('ScriptTimeout'));
+    }, timeoutMs);
+    script.src = src;
+    script.async = true;
+    script.onload = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(true);
+    };
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error('ScriptError'));
+    };
+    document.head.appendChild(script);
+  });
+}
+
+function vsEnsurePinyinPro() {
+  if (typeof window !== 'undefined' && window.pinyinPro && typeof window.pinyinPro.pinyin === 'function') {
+    return Promise.resolve(window.pinyinPro);
+  }
+  if (vsPinyinLoadPromise) return vsPinyinLoadPromise;
+  vsPinyinLoadPromise = (async () => {
+    for (const url of VS_PINYIN_CDNS) {
+      try {
+        await vsLoadScriptWithTimeout(url, VS_PINYIN_TIMEOUT_MS);
+        if (window.pinyinPro && typeof window.pinyinPro.pinyin === 'function') {
+          return window.pinyinPro;
+        }
+      } catch (e) {}
+    }
+    vsPinyinLoadPromise = null;
+    throw new Error('PinyinCdnUnavailable');
+  })();
+  return vsPinyinLoadPromise;
+}
+
+function vsNormalizePinyinPunctuation(rawPy) {
+  let py = String(rawPy || '').trim();
+  if (!py) return '';
+  const punctMap = {
+    '，': ', ',
+    '。': '. ',
+    '！': '! ',
+    '？': '? ',
+    '；': '; ',
+    '：': ': ',
+    '、': ', '
+  };
+  py = py.replace(/[，。！？；：、]/g, (m) => punctMap[m] || m);
+  py = py.replace(/\s+([,.!?;:])/g, '$1');
+  py = py.replace(/([,.!?;:])([^\s])/g, '$1 $2');
+  py = py.replace(/\s{2,}/g, ' ').trim();
+  if (py.length > 0) {
+    py = py.charAt(0).toUpperCase() + py.slice(1);
+  }
+  return py;
+}
+
+async function vsGeneratePinyin(zhText) {
+  const lib = await vsEnsurePinyinPro();
+  const raw = lib.pinyin(zhText, { toneType: 'symbol', nonZh: 'consecutive', v: true });
+  return vsNormalizePinyinPunctuation(raw);
+}
+
+async function vsFetchJsonWithTimeout(url, timeoutMs) {
+  const hasAbort = typeof AbortController === 'function';
+  const controller = hasAbort ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+  try {
+    const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (!res || !res.ok) throw new Error('HttpError');
+    return await res.json();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+async function vsTranslateZhToEn(zhText) {
+  const q = encodeURIComponent(zhText);
+  // Primary: Google Translate gtx endpoint (no key, CORS-enabled)
+  try {
+    const data = await vsFetchJsonWithTimeout(
+      `https://translate.googleapis.com/translate_a/single?client=gtx&sl=zh-CN&tl=en&dt=t&q=${q}`,
+      VS_TRANSLATE_TIMEOUT_MS
+    );
+    if (Array.isArray(data) && Array.isArray(data[0])) {
+      const joined = data[0].map((seg) => (Array.isArray(seg) && seg[0] ? seg[0] : '')).join('').trim();
+      if (joined) return joined;
+    }
+  } catch (e) {}
+
+  // Fallback: MyMemory free endpoint
+  try {
+    const data = await vsFetchJsonWithTimeout(
+      `https://api.mymemory.translated.net/get?q=${q}&langpair=zh-CN|en`,
+      VS_TRANSLATE_TIMEOUT_MS
+    );
+    const txt = data && data.responseData && data.responseData.translatedText
+      ? String(data.responseData.translatedText).trim()
+      : '';
+    if (txt) return txt;
+  } catch (e) {}
+
+  throw new Error('TranslateUnavailable');
+}
+
+function vsHandleZhKeydown(e, idx) {
+  if (!e || e.key !== 'Enter') return;
+  if (e.isComposing || e.keyCode === 229) return;
+  e.preventDefault();
+  vsAutoFillPinyinEn(idx);
+}
+
+function vsSetGenBtnBusy(idx, busy) {
+  const btn = document.getElementById(`vsGenBtn-${idx}`);
+  if (!btn) return;
+  btn.disabled = !!busy;
+  btn.textContent = busy ? '⏳ 生成中…' : '✨ 生成拼音/英文';
+}
+
+function vsSyncEditInput(idx, field, val) {
+  if (typeof document.querySelector !== 'function') return;
+  const input = document.querySelector(`.vs-item[data-vs-idx="${idx}"] input[data-vs-field="${field}"]`);
+  if (input) input.value = val;
+}
+
+async function vsAutoFillPinyinEn(idx) {
+  const item = vsState.items && vsState.items[idx];
+  if (!item) return { ok: false, reason: 'NoItem' };
+  const zh = String(item.s || '').trim();
+  if (!zh) {
+    vsSetSaveStatus('error', '请先输入中文例句');
+    return { ok: false, reason: 'EmptyText' };
+  }
+  if (vsGeneratingSet.has(idx)) return { ok: false, reason: 'Busy' };
+
+  vsGeneratingSet.add(idx);
+  vsSetGenBtnBusy(idx, true);
+  vsSetSaveStatus('pending', '正在生成拼音和英文…');
+
+  let pyOk = false;
+  let enOk = false;
+  let generatedPy = '';
+  let generatedEn = '';
+
+  const [pyRes, enRes] = await Promise.allSettled([
+    vsGeneratePinyin(zh),
+    vsTranslateZhToEn(zh)
+  ]);
+
+  if (pyRes.status === 'fulfilled' && pyRes.value) {
+    generatedPy = pyRes.value;
+    item.p = generatedPy;
+    vsSyncEditInput(idx, 'p', generatedPy);
+    pyOk = true;
+  }
+  if (enRes.status === 'fulfilled' && enRes.value) {
+    generatedEn = enRes.value;
+    item.e = generatedEn;
+    vsSyncEditInput(idx, 'e', generatedEn);
+    enOk = true;
+  }
+
+  vsGeneratingSet.delete(idx);
+  vsSetGenBtnBusy(idx, false);
+
+  if (vsState.saveTimer) {
+    clearTimeout(vsState.saveTimer);
+    vsState.saveTimer = null;
+  }
+
+  if (pyOk || enOk) {
+    const saveRes = vsSaveNow();
+    if (saveRes && saveRes.ok) {
+      if (pyOk && enOk) {
+        vsSetSaveStatus('', '已自动填充并保存');
+      } else if (pyOk && !enOk) {
+        vsSetSaveStatus('pending', '拼音已生成；英文翻译暂不可用，请手动填写');
+        if (typeof jwbShowToast === 'function') {
+          jwbShowToast('拼音已生成；英文翻译暂不可用，请手动填写');
+        }
+      } else {
+        vsSetSaveStatus('pending', '英文已生成；拼音库暂不可用，请手动填写');
+        if (typeof jwbShowToast === 'function') {
+          jwbShowToast('英文已生成；拼音库暂不可用，请手动填写');
+        }
+      }
+    }
+  } else {
+    vsSetSaveStatus('error', '拼音和英文暂不可用，请检查网络或手动填写');
+    if (typeof jwbShowToast === 'function') {
+      jwbShowToast('拼音和英文暂不可用，请检查网络或手动填写');
+    }
+  }
+
+  return { ok: pyOk || enOk, pyOk, enOk, pinyin: generatedPy, english: generatedEn };
 }
 
 </script>
